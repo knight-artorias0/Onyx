@@ -70,6 +70,14 @@ impl Target for LinuxTarget {
         Ok(())
     }
 
+    fn flush_chunk(&mut self) -> io::Result<()> {
+        // Writes to a Linux block device normally return after copying into
+        // the page cache. fdatasync waits until the chunk has actually been
+        // transferred, so progress, speed and ETA reflect real device
+        // throughput and cancellation stays responsive between chunks.
+        self.file.sync_data()
+    }
+
     fn prepare_readback(&mut self) -> io::Result<()> {
         let fd = self.file.as_raw_fd();
         // SAFETY: fd is a valid open block-device descriptor owned by self.

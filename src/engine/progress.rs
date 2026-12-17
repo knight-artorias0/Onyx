@@ -250,8 +250,17 @@ pub struct Tracker {
 
 impl Tracker {
     pub fn start(phase: Phase, total: u64) -> Self {
+        Self::start_at(phase, total, 0)
+    }
+
+    /// Start a phase that begins with `bytes_done` already accounted for.
+    ///
+    /// Used by the syncing/finalizing phases, where the byte counter starts at
+    /// the full image size; seeding the meter avoids reporting a fake speed
+    /// spike from zero to the full size in the first snapshot.
+    pub fn start_at(phase: Phase, total: u64, bytes_done: u64) -> Self {
         let mut meter = SpeedMeter::new();
-        meter.reset(Duration::ZERO, 0);
+        meter.reset(Duration::ZERO, bytes_done);
         Self {
             phase,
             total,
@@ -419,6 +428,18 @@ mod tests {
         assert_eq!(p.percent(), 100.0);
         let empty = Progress { total: 0, ..p };
         assert_eq!(empty.fraction(), 0.0);
+    }
+
+    #[test]
+    fn phase_tracker_starting_at_existing_bytes_reports_no_speed_spike() {
+        let total = 1_333_084_160u64;
+        let mut tracker = Tracker::start_at(Phase::Syncing, total, total);
+        let snapshot = tracker.observe(total);
+        assert_eq!(snapshot.phase, Phase::Syncing);
+        assert_eq!(snapshot.bytes_done, total);
+        assert_eq!(snapshot.speed_bps, 0.0);
+        assert_eq!(snapshot.average_bps, 0.0);
+        assert_eq!(snapshot.eta_secs, Some(0.0));
     }
 
     #[test]

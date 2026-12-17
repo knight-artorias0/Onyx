@@ -21,8 +21,10 @@ PRIVILEGED HELPER (invoked through the operating system's authorization prompt):
     onyx --helper --request <path-to-request.json>
 
 The helper mode is not intended to be run directly by users. The desktop
-application launches it via polkit's pkexec. It never executes shell commands
-and independently re-validates every request before touching a device.
+application launches it through the operating system's authorization mechanism
+(pkexec/polkit on Linux, UAC on Windows, Authorization Services on macOS). It
+never executes shell commands and independently re-validates every request
+before touching a device.
 ";
 
 fn main() {

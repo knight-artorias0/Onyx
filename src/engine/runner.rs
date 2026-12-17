@@ -14,6 +14,7 @@ use crate::engine::checksum::{from_hex, sha256_file, to_hex};
 use crate::engine::errors::{EngineError, EngineResult};
 use crate::engine::flash::{FileTarget, FlashOptions, FlashReport, flash_image};
 use crate::engine::progress::{Phase, Progress, Tracker};
+use crate::engine::wipe::format_target;
 use crate::platform::{
     self, Device, PlatformError, PlatformKind, SafetyError, check_target, revalidate_device,
 };
@@ -31,7 +32,13 @@ pub const PROTOCOL_VERSION: u32 = 1;
 pub const STATUS_FILE: &str = "status.jsonl";
 pub const REQUEST_FILE: &str = "request.json";
 pub const CANCEL_FILE: &str = "cancel";
+/// Helper stdout/stderr capture file, created before elevation and removed with
+/// the control directory.
+pub const HELPER_LOG_FILE: &str = "helper.log";
 pub const SIM_TARGET_FILE: &str = "sim-target.bin";
+/// macOS Authorization Services helper handshake files in the control dir.
+pub const HELPER_PID_FILE: &str = "helper.pid";
+pub const HELPER_EXIT_FILE: &str = "helper.exit";
 
 // ---------------------------------------------------------------------------
 // Wire protocol
@@ -117,7 +124,10 @@ pub struct StatusWriter {
 impl StatusWriter {
     pub fn create(path: &Path, expected_uid: Option<u32>) -> io::Result<Self> {
         let mut opts = OpenOptions::new();
-        opts.write(true).create(true).truncate(true);
+        // Refuse a pre-existing path: the control directory is user-writable,
+        // so the elevated helper must create its own fresh status file rather
+        // than truncating a file or hard link prepared by the requester.
+        opts.write(true).create_new(true);
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
@@ -141,7 +151,9 @@ impl StatusWriter {
             }
             if meta.uid() != uid {
                 // SAFETY: valid descriptor; -1 leaves the group unchanged.
-                let rc = unsafe { libc::fchown(std::os::unix::io::AsRawFd::as_raw_fd(&file), uid, u32::MAX) };
+                let rc = unsafe {
+                    libc::fchown(std::os::unix::io::AsRawFd::as_raw_fd(&file), uid, u32::MAX)
+                };
                 if rc != 0 {
                     return Err(io::Error::new(
                         io::ErrorKind::PermissionDenied,
@@ -280,6 +292,7 @@ pub fn create_control_dir() -> Result<PathBuf, String> {
     let base = std::env::temp_dir();
     for _ in 0..16 {
         let dir = base.join(format!("onyx-job-{}", unique_token()));
+        #[allow(unused_mut)]
         let mut builder = fs::DirBuilder::new();
         #[cfg(unix)]
         {
@@ -568,6 +581,17 @@ fn run_job_inner(
             hint: "Check that the temporary directory is writable and has free space.".into(),
             code: "simulation_create_failed".into(),
         })?;
+        emit(JobEvent::Message {
+            text: "Formatting the simulation target: clearing existing partition tables and \
+                   filesystem signatures."
+                .into(),
+        });
+        format_target(&mut target, cancel, &mut |p| {
+            emit(JobEvent::Progress { progress: p });
+        })?;
+        emit(JobEvent::Message {
+            text: "Target formatted. Writing the image from byte zero.".into(),
+        });
         let result = flash_image(&image_path, &mut target, options, cancel, &mut |p| {
             emit(JobEvent::Progress { progress: p });
         });
@@ -621,12 +645,27 @@ fn run_job_inner(
         text: format!("Opened {} exclusively for raw writing.", current.id.path),
     });
 
-    // 7. Flash and verify.
+    // 7. Format first: clear existing partition tables and filesystem
+    //    signatures so the target is treated as empty before the raw image is
+    //    written. This is the pre-write format shown in the confirmation
+    //    dialog; it is not a secure erase.
+    emit(JobEvent::Message {
+        text: "Formatting target: clearing existing partition tables and filesystem signatures."
+            .into(),
+    });
+    format_target(target.as_mut(), cancel, &mut |p| {
+        emit(JobEvent::Progress { progress: p });
+    })?;
+    emit(JobEvent::Message {
+        text: "Target formatted. Writing the image from byte zero.".into(),
+    });
+
+    // 8. Flash and verify.
     let report = flash_image(&image_path, target.as_mut(), options, cancel, &mut |p| {
         emit(JobEvent::Progress { progress: p });
     })?;
 
-    // 8. If the image changed between the hash check and writing, report it.
+    // 9. If the image changed between the hash check and writing, report it.
     if let (Some(expected), Some(actual)) =
         (req.image_sha256.as_deref(), report.source_sha256.as_deref())
     {
@@ -675,11 +714,77 @@ enum MonitorMode {
     Helper {
         process: platform::HelperProcess,
         tail: StatusTail,
+        log_path: PathBuf,
         cancel_path: PathBuf,
         cancel_deadline: Option<Instant>,
         terminated: bool,
         exited: bool,
     },
+}
+
+/// Read the tail of the helper diagnostic log for display when the privileged
+/// helper exits without a terminal status event.
+fn read_helper_diagnostics(path: &Path) -> Option<String> {
+    let bytes = fs::read(path).ok()?;
+    let text = String::from_utf8_lossy(&bytes);
+    let lines: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    let start = lines.len().saturating_sub(4);
+    let tail = lines[start..].join(" | ");
+    let cleaned: String = tail.chars().filter(|c| !c.is_control()).collect();
+    let cleaned = cleaned.trim();
+    if cleaned.is_empty() {
+        None
+    } else {
+        Some(cleaned.chars().take(600).collect())
+    }
+}
+
+/// Build the failure event emitted when the helper exits without writing a
+/// terminal status event. Include captured helper diagnostics when available
+/// so startup, validation and panic failures are not hidden behind a generic
+/// exit code.
+fn helper_exit_failure(code: i32, diagnostics: Option<&str>) -> JobEvent {
+    match code {
+        126 => JobEvent::Failed {
+            message: "Authorization was cancelled or not granted.".into(),
+            hint: "Approve the polkit authorization prompt to let ONYX access the device."
+                .into(),
+            code: "helper_exited".into(),
+            bytes_written: None,
+        },
+        127 => JobEvent::Failed {
+            message: "Not authorized to perform the raw device operation.".into(),
+            hint: "An administrator must authorize ONYX. On Linux, ensure an authentication agent and pkexec are installed.".into(),
+            code: "helper_exited".into(),
+            bytes_written: None,
+        },
+        _ => {
+            let details = diagnostics.map(str::trim).filter(|d| !d.is_empty());
+            let message = match details {
+                Some(details) => format!(
+                    "The privileged ONYX helper exited before finishing (code {code}). Helper output: {details}"
+                ),
+                None => format!(
+                    "The privileged ONYX helper exited before finishing (code {code})."
+                ),
+            };
+            let hint = if details.is_some() {
+                "The helper output explains what failed before the operation could run. Fix the issue and try again."
+            } else {
+                "Try again. If this persists, launch ONYX from a terminal so helper diagnostics can be collected."
+            };
+            JobEvent::Failed {
+                message,
+                hint: hint.into(),
+                code: "helper_exited".into(),
+                bytes_written: None,
+            }
+        }
+    }
 }
 
 /// Handle returned to the UI when a job starts. `poll()` drains events without
@@ -760,11 +865,13 @@ impl JobMonitor {
             }
         };
         let status_path = control_dir.join(STATUS_FILE);
+        let log_path = control_dir.join(HELPER_LOG_FILE);
         let cancel_path = control_dir.join(CANCEL_FILE);
         Ok(Self {
             mode: MonitorMode::Helper {
                 process,
                 tail: StatusTail::new(status_path),
+                log_path,
                 cancel_path,
                 cancel_deadline: None,
                 terminated: false,
@@ -827,6 +934,7 @@ impl JobMonitor {
             MonitorMode::Helper {
                 process,
                 tail,
+                log_path,
                 cancel_deadline,
                 terminated,
                 exited,
@@ -881,28 +989,8 @@ impl JobMonitor {
                                 });
                             } else {
                                 let code = process.exit_code().unwrap_or(-1);
-                                let (message, hint) = match code {
-                                    126 => (
-                                        "Authorization was cancelled or not granted.".to_string(),
-                                        "Approve the polkit authorization prompt to let ONYX access the device.".to_string(),
-                                    ),
-                                    127 => (
-                                        "Not authorized to perform the raw device operation.".to_string(),
-                                        "An administrator must authorize ONYX. On Linux, ensure an authentication agent and pkexec are installed.".to_string(),
-                                    ),
-                                    _ => (
-                                        format!(
-                                            "The privileged ONYX helper exited before finishing (code {code})."
-                                        ),
-                                        "Try again. If this repeats, launch ONYX from a terminal with ONYX_LOG=debug for details.".to_string(),
-                                    ),
-                                };
-                                out.push(JobEvent::Failed {
-                                    message,
-                                    hint,
-                                    code: "helper_exited".into(),
-                                    bytes_written: None,
-                                });
+                                let diagnostics = read_helper_diagnostics(log_path);
+                                out.push(helper_exit_failure(code, diagnostics.as_deref()));
                             }
                         }
                     }
@@ -1003,11 +1091,15 @@ pub fn validate_control_dir(dir: &Path, expected_uid: Option<u32>) -> Result<(),
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        let _ = expected_uid;
         let meta = fs::symlink_metadata(dir)
             .map_err(|e| format!("control directory is unavailable: {e}"))?;
         if !meta.file_type().is_dir() {
             return Err("control directory is not a directory".into());
+        }
+        if let Some(uid) = expected_uid {
+            if meta.uid() != uid {
+                return Err("control directory is owned by a different user".into());
+            }
         }
         if meta.mode() & 0o077 != 0 {
             return Err("control directory is accessible by other users".into());
@@ -1120,6 +1212,23 @@ mod tests {
         assert_eq!(complete.1.platform, PlatformKind::Simulation);
         assert!(!Path::new(&req.control_dir).join(SIM_TARGET_FILE).exists());
         assert!(!events.iter().any(|e| matches!(e, JobEvent::Failed { .. })));
+        let messages: Vec<&str> = events
+            .iter()
+            .filter_map(|e| match e {
+                JobEvent::Message { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            messages
+                .iter()
+                .any(|m| m.contains("Formatting the simulation target")),
+            "job must format the target before writing: {messages:?}"
+        );
+        assert!(
+            messages.iter().any(|m| m.contains("Target formatted")),
+            "format completion must be reported: {messages:?}"
+        );
     }
 
     #[test]
@@ -1247,6 +1356,146 @@ mod tests {
         let got = tail.poll();
         assert_eq!(got.len(), 1);
         assert!(matches!(&got[0], JobEvent::Message { text } if text == "partial"));
+    }
+
+    #[test]
+    fn status_writer_and_tail_roundtrip_terminal_events() {
+        use crate::engine::verify::VerificationReport;
+
+        let dir = tempdir().unwrap();
+        let path = dir.path().join(STATUS_FILE);
+        let mut writer = StatusWriter::create(&path, None).unwrap();
+        let device = mock::simulation_device(1_000_000_000);
+        let hash = "ab".repeat(32);
+        let report = FlashReport {
+            bytes_written: 4096,
+            elapsed_secs: 0.25,
+            average_bps: 16_384.0,
+            source_sha256: Some(hash.clone()),
+            verification: Some(VerificationReport {
+                mode: VerifyMode::ByteForByte,
+                source_sha256: hash.clone(),
+                target_sha256: hash.clone(),
+                bytes_verified: 4096,
+                elapsed_secs: 0.1,
+                average_bps: 40_960.0,
+            }),
+        };
+        writer.emit(&JobEvent::Complete {
+            report,
+            device: device.clone(),
+        });
+        writer.emit(&JobEvent::Cancelled {
+            message: "cancelled".into(),
+            hint: "partial image".into(),
+            code: "cancelled".into(),
+            bytes_written: Some(2048),
+        });
+        writer.emit(&JobEvent::Failed {
+            message: "failed".into(),
+            hint: "retry".into(),
+            code: "format_failed".into(),
+            bytes_written: Some(512),
+        });
+        // A corrupt line must be skipped without losing following events.
+        writer.file.write_all(b"not valid json\n").unwrap();
+        writer.file.flush().unwrap();
+
+        let mut tail = StatusTail::new(path);
+        let got = tail.poll();
+        assert_eq!(got.len(), 3);
+        match &got[0] {
+            JobEvent::Complete {
+                report,
+                device: got_device,
+            } => {
+                assert_eq!(report.bytes_written, 4096);
+                assert_eq!(report.source_sha256.as_deref(), Some(hash.as_str()));
+                assert_eq!(
+                    report.verification.as_ref().unwrap().mode,
+                    VerifyMode::ByteForByte
+                );
+                assert_eq!(got_device.id.key, device.id.key);
+                assert_eq!(got_device.size_bytes, device.size_bytes);
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+        assert!(matches!(
+            &got[1],
+            JobEvent::Cancelled {
+                bytes_written: Some(2048),
+                code,
+                ..
+            } if code == "cancelled"
+        ));
+        assert!(matches!(
+            &got[2],
+            JobEvent::Failed {
+                bytes_written: Some(512),
+                code,
+                ..
+            } if code == "format_failed"
+        ));
+    }
+
+    #[test]
+    fn status_writer_refuses_preexisting_file() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join(STATUS_FILE);
+        fs::write(&path, b"keep").unwrap();
+        let err = match StatusWriter::create(&path, None) {
+            Ok(_) => panic!("existing status file must not be reused"),
+            Err(e) => e,
+        };
+        assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&path).unwrap(), b"keep");
+    }
+
+    #[test]
+    fn helper_exit_failure_includes_captured_diagnostics() {
+        match helper_exit_failure(
+            2,
+            Some("onyx helper: cannot create status file: Permission denied"),
+        ) {
+            JobEvent::Failed {
+                message,
+                hint,
+                code,
+                bytes_written,
+            } => {
+                assert!(message.contains("code 2"));
+                assert!(message.contains("cannot create status file"));
+                assert!(hint.contains("helper output"));
+                assert_eq!(code, "helper_exited");
+                assert!(bytes_written.is_none());
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+
+        match helper_exit_failure(126, None) {
+            JobEvent::Failed { message, code, .. } => {
+                assert!(message.contains("Authorization was cancelled"));
+                assert_eq!(code, "helper_exited");
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    #[test]
+    fn helper_diagnostics_reads_the_tail_only() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join(HELPER_LOG_FILE);
+        fs::write(
+            &path,
+            "line one\nline two\nline three\nline four\nline five\n",
+        )
+        .unwrap();
+        assert_eq!(
+            read_helper_diagnostics(&path).as_deref(),
+            Some("line two | line three | line four | line five")
+        );
+        fs::write(&path, "  \n\n").unwrap();
+        assert_eq!(read_helper_diagnostics(&path), None);
     }
 
     #[test]

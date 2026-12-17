@@ -6,8 +6,10 @@
 //! the requesting user's ownership of the private control directory and the
 //! request file, then independently re-discovers and re-validates the target.
 
+use crate::engine::runner::HELPER_LOG_FILE;
 use crate::platform::{HelperExit, PlatformError};
 use std::fs;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -78,14 +80,34 @@ impl HelperProcess {
         let pkexec = find_pkexec().ok_or_else(|| PlatformError::AuthorizationUnavailable {
             message: "polkit's pkexec was not found. Install polkit (the 'polkit' package on Arch/Fedora, 'policykit-1'/'pkexec' on Debian/Ubuntu) so ONYX can request authorization without running the whole interface as root.".into(),
         })?;
+        // Capture helper stdout/stderr in a fresh user-owned file in the private
+        // control directory. The parent opens the descriptor before elevation,
+        // so startup validation errors and panics are visible to the GUI even
+        // when the helper exits before writing a status event.
+        let control_dir = request_path.parent().ok_or_else(|| PlatformError::Helper {
+            message: "request path has no parent directory".into(),
+        })?;
+        let log_path = control_dir.join(HELPER_LOG_FILE);
+        let log_file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+            .open(&log_path)
+            .map_err(|e| PlatformError::Helper {
+                message: format!("could not create helper diagnostic log: {e}"),
+            })?;
+        let log_err = log_file.try_clone().map_err(|e| PlatformError::Helper {
+            message: format!("could not duplicate helper diagnostic log handle: {e}"),
+        })?;
         let child = Command::new(pkexec)
             .arg(&exe)
             .arg("--helper")
             .arg("--request")
             .arg(request_path)
             .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stdout(Stdio::from(log_file))
+            .stderr(Stdio::from(log_err))
             .spawn()
             .map_err(|e| PlatformError::AuthorizationUnavailable {
                 message: format!("could not start pkexec: {e}"),

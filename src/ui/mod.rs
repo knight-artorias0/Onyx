@@ -250,9 +250,11 @@ fn draw_confirm_modal(app: &mut OnyxApp, ctx: &egui::Context) {
             ui.add(
                 egui::Label::new(
                     RichText::new(format!(
-                        "ONYX will write the selected image raw to {}. \
-                         Existing partitions, filesystems and every byte of data \
-                         on this device will be permanently destroyed.",
+                        "ONYX will first format {} by clearing its existing \
+                         partition tables and filesystem signatures, then write \
+                         the selected image raw. Existing partitions, filesystems \
+                         and every byte of data on this device will be permanently \
+                         destroyed.",
                         confirm.device.name
                     ))
                     .font(font(14.0))
@@ -385,7 +387,7 @@ fn draw_confirm_modal(app: &mut OnyxApp, ctx: &egui::Context) {
             let check = ui.checkbox(
                 &mut confirm.acknowledged,
                 RichText::new(
-                    "I understand this action is irreversible and that all data on this device will be lost.",
+                    "I understand that the device will be formatted first, that this action is irreversible, and that all data on this device will be lost.",
                 )
                 .font(font(13.0))
                 .color(SILVER),

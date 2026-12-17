@@ -239,7 +239,8 @@ fn show_job(app: &mut OnyxApp, ui: &mut Ui, verification: bool) {
              reporting success. Never disconnect the target while verification runs."
         } else {
             "Writes are sequential and are synchronized to the device before verification. \
-             Existing partitions and data on the target are being overwritten."
+             ONYX first clears existing partition tables and filesystem signatures (quick format) \
+             and then overwrites the target with the image."
         };
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 10.0;

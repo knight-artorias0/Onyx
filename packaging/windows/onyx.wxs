@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- WiX Toolset v3 template. Replace the two GUID placeholders with fresh
+     GUIDs (for example from uuidgen) before building:
+       candle packaging\windows\onyx.wxs -out dist\onyx.wixobj
+       light dist\onyx.wixobj -out dist\ONYX-0.1.2-x64.msi
+     Build on Windows after `cargo build --release --target x86_64-pc-windows-msvc`.
+-->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*"
+           Name="ONYX"
+           Language="1033"
+           Version="0.1.2.0"
+           Manufacturer="ONYX contributors"
+           UpgradeCode="PUT-PRODUCT-UPGRADE-GUID-HERE">
+    <Package InstallerVersion="500"
+             Compressed="yes"
+             InstallScope="perMachine"
+             Platform="x64" />
+    <MediaTemplate EmbedCab="yes" />
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLFOLDER" Name="ONYX">
+          <Component Id="OnyxExe" Guid="PUT-COMPONENT-GUID-HERE" Win64="yes">
+            <File Id="OnyxExeFile"
+                  Source="target\x86_64-pc-windows-msvc\release\onyx.exe"
+                  KeyPath="yes" />
+          </Component>
+        </Directory>
+      </Directory>
+    </Directory>
+    <Feature Id="ProductFeature" Title="ONYX" Level="1">
+      <ComponentRef Id="OnyxExe" />
+    </Feature>
+  </Product>
+</Wix>

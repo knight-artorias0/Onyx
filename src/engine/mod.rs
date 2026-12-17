@@ -9,3 +9,4 @@ pub mod image;
 pub mod progress;
 pub mod runner;
 pub mod verify;
+pub mod wipe;

@@ -40,6 +40,16 @@ pub trait Target: Read + Write + Seek + Send {
     /// Must not return until the data is synchronized or an error is reported.
     fn sync(&mut self) -> io::Result<()>;
 
+    /// Called after each sequential write chunk, before progress is reported.
+    ///
+    /// Targets with a large kernel write-back cache override this so reported
+    /// progress and speed reflect data the device has actually accepted rather
+    /// than dirty page cache. The default is a no-op for unbuffered and
+    /// simulation targets.
+    fn flush_chunk(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+
     /// Prepare the handle for readback, e.g. by asking the kernel to drop
     /// cached pages for the device. The default is a no-op.
     fn prepare_readback(&mut self) -> io::Result<()> {
@@ -281,7 +291,15 @@ pub fn flash_image(
         }
         write_fully(target, &buf[..n])
             .map_err(|e| EngineError::io("writing to the target", written, e))?;
-        written += n as u64;
+        let next = written + n as u64;
+        // Let targets with a kernel write-back cache push this chunk to the
+        // device before we report it as progress. Otherwise a slow USB device
+        // appears to finish at memory speed and then freezes at 100% during
+        // one long final sync, with useless speed/ETA figures.
+        target
+            .flush_chunk()
+            .map_err(|e| EngineError::io("synchronizing the target", next, e))?;
+        written = next;
         on_progress(tracker.observe(written));
     }
 
@@ -293,7 +311,9 @@ pub fn flash_image(
     };
 
     // Synchronize before declaring the write complete or starting readback.
-    let mut sync_tracker = Tracker::start(Phase::Syncing, total);
+    // Start the phase at the bytes already written so the first snapshot does
+    // not compute a bogus near-infinite speed from 0 -> total in microseconds.
+    let mut sync_tracker = Tracker::start_at(Phase::Syncing, total, written);
     on_progress(sync_tracker.observe(written));
     target.flush().map_err(|e| EngineError::SyncFailed {
         message: e.to_string(),
@@ -807,6 +827,81 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(o.effective_buffer_size(), MAX_BUFFER);
+    }
+
+    /// Wraps a FileTarget to count chunk synchronization calls.
+    struct FlushTrackingTarget {
+        inner: FileTarget,
+        flush_calls: std::sync::Arc<AtomicUsize>,
+    }
+
+    impl Read for FlushTrackingTarget {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            self.inner.read(buf)
+        }
+    }
+    impl Write for FlushTrackingTarget {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.inner.write(buf)
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            self.inner.flush()
+        }
+    }
+    impl Seek for FlushTrackingTarget {
+        fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
+            self.inner.seek(pos)
+        }
+    }
+    impl Target for FlushTrackingTarget {
+        fn total_size(&self) -> u64 {
+            self.inner.total_size()
+        }
+        fn sync(&mut self) -> io::Result<()> {
+            self.inner.sync()
+        }
+        fn flush_chunk(&mut self) -> io::Result<()> {
+            self.flush_calls.fetch_add(1, Ordering::Relaxed);
+            self.inner.flush_chunk()
+        }
+    }
+
+    #[test]
+    fn each_write_chunk_is_synchronized_before_progress_is_reported() {
+        let dir = tempdir().unwrap();
+        let (img, data) = test_image(dir.path(), 10_000);
+        let inner = FileTarget::create(&dir.path().join("t.bin"), 100_000).unwrap();
+        let flush_calls = std::sync::Arc::new(AtomicUsize::new(0));
+        let mut target = FlushTrackingTarget {
+            inner,
+            flush_calls: flush_calls.clone(),
+        };
+        let opts = FlashOptions {
+            buffer_size: 4096,
+            verify: VerifyMode::None,
+            compute_sha256: false,
+        };
+        let cancel = AtomicBool::new(false);
+        let mut progress_after_last_flush = None;
+        let mut chunk_events = 0usize;
+        let report = flash_image(&img, &mut target, &opts, &cancel, &mut |p| {
+            if p.phase == Phase::Writing && p.bytes_done > 0 {
+                chunk_events += 1;
+                assert_eq!(flush_calls.load(Ordering::Relaxed), chunk_events);
+                let expected_done = (chunk_events as u64 * 4096).min(data.len() as u64);
+                assert_eq!(p.bytes_done, expected_done);
+                progress_after_last_flush = Some(p.bytes_done);
+            }
+        })
+        .unwrap();
+
+        assert_eq!(report.bytes_written, data.len() as u64);
+        assert_eq!(
+            flush_calls.load(Ordering::Relaxed),
+            data.len().div_ceil(4096)
+        );
+        assert_eq!(progress_after_last_flush, Some(data.len() as u64));
+        assert_eq!(read_prefix(&mut target.inner, data.len() as u64), data);
     }
 
     #[test]

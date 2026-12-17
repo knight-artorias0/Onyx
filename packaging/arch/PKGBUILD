@@ -1,0 +1,29 @@
+# Maintainer: ONYX maintainers
+# Template: update source URL and checksum before publishing to the AUR or a repo.
+pkgname=onyx
+pkgver=0.1.2
+pkgrel=1
+pkgdesc="Minimal raw USB imaging utility with verification"
+arch=('x86_64' 'aarch64')
+url="https://example.invalid/onyx"
+license=('MIT')
+depends=('glibc' 'gcc-libs' 'libgl' 'wayland' 'libxkbcommon' 'libx11' 'libxcb'
+         'libxcursor' 'libxi' 'libxrandr' 'fontconfig' 'polkit' 'xdg-desktop-portal')
+makedepends=('cargo' 'rust>=1.95' 'pkgconf')
+source=("$pkgname-$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+    cd "$srcdir/$pkgname-$pkgver"
+    cargo build --release --locked
+}
+
+package() {
+    cd "$srcdir/$pkgname-$pkgver"
+    install -Dm755 target/release/onyx "$pkgdir/usr/bin/onyx"
+    install -Dm644 packaging/linux/dev.onyx.onyx.desktop \
+        "$pkgdir/usr/share/applications/dev.onyx.onyx.desktop"
+    install -Dm644 assets/onyx.svg \
+        "$pkgdir/usr/share/icons/hicolor/scalable/apps/onyx.svg"
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

@@ -80,6 +80,14 @@ pub enum EngineError {
         source: io::Error,
     },
 
+    #[error("Formatting the target before writing failed at byte {offset}: {message}")]
+    FormatFailed {
+        offset: u64,
+        message: String,
+        #[source]
+        source: io::Error,
+    },
+
     #[error(
         "The write was cancelled after {bytes_written} bytes. The target contains an incomplete image."
     )]
@@ -199,6 +207,9 @@ impl EngineError {
             Self::WriteFailed { .. } | Self::ReadFailed { .. } | Self::SyncFailed { .. } => {
                 "Try another USB port and cable, and avoid hubs. If it keeps failing, the device may be failing or write-protected."
             }
+            Self::FormatFailed { .. } => {
+                "The existing partition table could not be cleared. Reconnect the device, make sure it is not write-protected, and try again."
+            }
             Self::SeekFailed { .. } => {
                 "The device rejected a seek. Reconnect it and try again; some card readers do not support raw access."
             }
@@ -240,6 +251,7 @@ impl EngineError {
             Self::ReadFailed { .. } => "read_failed",
             Self::SeekFailed { .. } => "seek_failed",
             Self::SyncFailed { .. } => "sync_failed",
+            Self::FormatFailed { .. } => "format_failed",
             Self::Cancelled { .. } => "cancelled",
             Self::VerificationCancelled { .. } => "verification_cancelled",
             Self::VerifyMismatch { .. } => "verify_mismatch",
@@ -266,7 +278,7 @@ impl EngineError {
 fn is_disconnect_error(err: &io::Error) -> bool {
     matches!(
         err.raw_os_error(),
-        Some(libc::ENODEV) | Some(libc::ENXIO) | Some(libc::ENOMEDIUM) | Some(libc::EIO)
+        Some(libc::ENODEV) | Some(libc::ENXIO) | Some(libc::EIO)
     )
 }
 

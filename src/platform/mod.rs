@@ -8,8 +8,8 @@
 //! * **Windows** — SetupAPI + `IOCTL_STORAGE_*` discovery, `\\.\PhysicalDriveN`
 //!   raw access with `FILE_FLAG_NO_BUFFERING`, volume locking/dismounting, UAC
 //!   (`ShellExecuteExW` `runas`) helper.
-//! * **macOS** — Disk Arbitration discovery, `/dev/rdiskN` raw access, Disk
-//!   Arbitration unmount, Authorization Services helper.
+//! * **macOS** — Disk Arbitration discovery, `/dev/rdiskN` raw access,
+//!   `unmount(2)` preparation, Authorization Services helper.
 //!
 //! Platform modules are compiled only for their target OS. A platform is only
 //! claimed as "supported" after its backend has been built and tested on that
@@ -79,24 +79,21 @@ pub use linux::privilege::{
 pub mod windows;
 
 #[cfg(windows)]
-pub use windows::{discover, is_privileged, open_target, prepare_device, revalidate_device};
-#[cfg(windows)]
 pub use windows::privilege::{
     HelperProcess, helper_cancel_requested, helper_expected_uid, install_helper_signal_handlers,
 };
+#[cfg(windows)]
+pub use windows::{discover, is_privileged, open_target, prepare_device, revalidate_device};
 
 #[cfg(target_os = "macos")]
 pub mod macos;
 
 #[cfg(target_os = "macos")]
-pub use macos::{discover, is_privileged, open_target, prepare_device, revalidate_device};
-#[cfg(target_os = "macos")]
 pub use macos::privilege::{
     HelperProcess, helper_cancel_requested, helper_expected_uid, install_helper_signal_handlers,
 };
-
-#[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
-mod unsupported;
+#[cfg(target_os = "macos")]
+pub use macos::{discover, is_privileged, open_target, prepare_device, revalidate_device};
 
 #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
 pub use unsupported::{discover, is_privileged, open_target, prepare_device, revalidate_device};
@@ -117,7 +114,13 @@ mod unsupported {
             message: "raw writing is not implemented for this operating system".into(),
         })
     }
-    pub fn prepare_device(_device: &Device) -> Result<(), PlatformError> {
+    #[derive(Clone, Debug, Default)]
+    pub struct PrepareReport {
+        pub unmounted: Vec<String>,
+        pub swaps_disabled: Vec<String>,
+    }
+
+    pub fn prepare_device(_device: &Device) -> Result<PrepareReport, PlatformError> {
         Err(PlatformError::Unsupported {
             message: "device preparation is not implemented for this operating system".into(),
         })

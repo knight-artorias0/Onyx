@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=ONYX
+Comment=Raw USB imaging utility
+Exec=onyx
+TryExec=onyx
+Icon=onyx
+Terminal=false
+Categories=Utility;System;
+StartupNotify=true
