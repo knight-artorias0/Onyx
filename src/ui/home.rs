@@ -451,7 +451,7 @@ fn device_card(ui: &mut Ui, width: f32, device: Option<&crate::platform::Device>
                 format!(
                     "{}  ·  {}  ·  {}",
                     format_bytes(dev.size_bytes),
-                    dev.bus.label(),
+                    dev.bus_link_label(),
                     dev.node_label()
                 ),
                 font(12.5),

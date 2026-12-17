@@ -238,6 +238,23 @@ pub fn show(app: &mut OnyxApp, ui: &mut Ui) {
             ui.spacing_mut().item_spacing.y = 10.0;
         }
 
+        if let Some(dev) = selected_device.as_ref().filter(|d| d.slow_usb()) {
+            ui.add_space(16.0);
+            let label = dev.link_label().unwrap_or_else(|| "USB 2.0".to_string());
+            ui.add(
+                egui::Label::new(
+                    RichText::new(format!(
+                        "{label} link: write throughput is limited by the drive itself, \
+                         often around 4–15 MB/s on USB 2.0 flash media. A multi-gigabyte \
+                         image can take several minutes."
+                    ))
+                    .font(font(12.5))
+                    .color(ASH),
+                )
+                .wrap(),
+            );
+        }
+
         // Discovery warnings.
         if !warnings.is_empty() {
             ui.add_space(18.0);
@@ -474,7 +491,7 @@ fn device_card(
             ChipStyle::Muted
         },
     ));
-    chips.push((device.bus.label().to_string(), ChipStyle::Outline));
+    chips.push((device.bus_link_label(), ChipStyle::Outline));
     chips.push((device.node_label(), ChipStyle::Outline));
     let media = device.media_kind().label().to_string();
     chips.push((

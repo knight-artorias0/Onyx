@@ -13,6 +13,7 @@ use crate::engine::checksum::{sha256_file, to_hex};
 use crate::engine::image::inspect_image;
 use crate::engine::progress::Phase;
 use crate::engine::runner::{JobEvent, JobMonitor, NewJob};
+use crate::engine::verify::VerifyMode;
 use crate::platform::types::{SafetyError, revalidate};
 use crate::platform::{self, Device, Discovery, PlatformKind, mock};
 use crate::ui;
@@ -298,6 +299,7 @@ impl OnyxApp {
             Ok(current) => {
                 self.state.confirm = Some(ConfirmState {
                     device: current,
+                    verify: self.state.settings.verify_mode,
                     typed: String::new(),
                     acknowledged: false,
                     error: None,
@@ -323,6 +325,16 @@ impl OnyxApp {
     /// Start flashing the selected image to `device`. Returns an error string
     /// suitable for display in the confirmation dialog.
     pub fn start_flash(&mut self, device: Device) -> Result<(), String> {
+        self.start_flash_with_verify(device, None)
+    }
+
+    /// Start flashing, optionally overriding the verification mode chosen in
+    /// the confirmation dialog for this job only.
+    pub fn start_flash_with_verify(
+        &mut self,
+        device: Device,
+        verify: Option<VerifyMode>,
+    ) -> Result<(), String> {
         let Some(sel) = self.state.image.selected.as_ref() else {
             return Err("Choose a source image first.".to_string());
         };
@@ -351,7 +363,10 @@ impl OnyxApp {
         } else {
             None
         };
-        let options = self.state.settings.flash_options();
+        let mut options = self.state.settings.flash_options();
+        if let Some(mode) = verify {
+            options.verify = mode;
+        }
         let simulation = device.platform == PlatformKind::Simulation;
         let job = NewJob {
             image_path,

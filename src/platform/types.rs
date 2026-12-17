@@ -156,6 +156,9 @@ pub struct Device {
     /// Kernel-reported removable flag, or the nearest equivalent.
     pub removable: bool,
     pub bus: BusType,
+    /// Negotiated link speed in Mbps when the platform reports it (USB only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link_speed_mbps: Option<u32>,
     pub is_system: bool,
     pub system_reason: Option<String>,
     pub read_only: bool,
@@ -196,6 +199,39 @@ impl Device {
             return Err(SafetyError::FixedInternal);
         }
         Ok(())
+    }
+
+    /// Compact bus label that includes the negotiated USB generation when
+    /// known, e.g. `USB 2.0`, otherwise the plain bus label.
+    pub fn bus_link_label(&self) -> String {
+        match self.link_speed_mbps {
+            Some(mbps) if mbps > 0 => match mbps {
+                1..=12 => "USB 1.1".to_string(),
+                480 => "USB 2.0".to_string(),
+                5_000 => "USB 3.0".to_string(),
+                10_000 => "USB 3.1".to_string(),
+                20_000 => "USB 3.2".to_string(),
+                other => format!("USB {other} Mbps"),
+            },
+            _ => self.bus.label().to_string(),
+        }
+    }
+
+    /// Human-readable link label with speed, e.g. `USB 2.0 (480 Mbps)`.
+    pub fn link_label(&self) -> Option<String> {
+        let mbps = self.link_speed_mbps.filter(|m| *m > 0)?;
+        let speed = if mbps >= 1_000 {
+            format!("{:.0} Gbps", mbps as f64 / 1000.0)
+        } else {
+            format!("{mbps} Mbps")
+        };
+        Some(format!("{} ({speed})", self.bus_link_label()))
+    }
+
+    /// True for a USB 1.x/2.0 link, where sequential writes are typically
+    /// limited to a few MB/s by the drive and bus rather than by ONYX.
+    pub fn slow_usb(&self) -> bool {
+        self.bus == BusType::Usb && matches!(self.link_speed_mbps, Some(m) if m > 0 && m <= 480)
     }
 
     /// Short device node label for compact UI (e.g. `sdb`, `disk2`, `PhysicalDrive2`).
@@ -645,6 +681,28 @@ mod tests {
         assert!(protected.iter().any(|d| d.is_system));
         assert!(protected.iter().any(|d| d.read_only));
         assert!(!eligible.iter().any(|d| d.id.key == "mock:nvme-system"));
+    }
+
+    #[test]
+    fn usb_link_speed_labels_and_slow_flag() {
+        let mut dev = mock::mock_devices()
+            .into_iter()
+            .find(|d| d.bus == BusType::Usb)
+            .unwrap();
+        dev.link_speed_mbps = Some(480);
+        assert_eq!(dev.bus_link_label(), "USB 2.0");
+        assert_eq!(dev.link_label().as_deref(), Some("USB 2.0 (480 Mbps)"));
+        assert!(dev.slow_usb());
+
+        dev.link_speed_mbps = Some(5_000);
+        assert_eq!(dev.bus_link_label(), "USB 3.0");
+        assert_eq!(dev.link_label().as_deref(), Some("USB 3.0 (5 Gbps)"));
+        assert!(!dev.slow_usb());
+
+        dev.link_speed_mbps = None;
+        assert_eq!(dev.bus_link_label(), "USB");
+        assert_eq!(dev.link_label(), None);
+        assert!(!dev.slow_usb());
     }
 
     #[test]

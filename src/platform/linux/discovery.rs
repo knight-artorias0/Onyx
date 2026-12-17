@@ -176,6 +176,27 @@ pub(crate) fn classify_bus(canonical: &Path, name: &str) -> BusType {
     }
 }
 
+/// Parse the kernel's USB `speed` attribute (Mbps, possibly decimal).
+pub(crate) fn parse_usb_speed_mbps(text: &str) -> Option<u32> {
+    let value: f64 = text.trim().parse().ok()?;
+    if !value.is_finite() || value <= 0.0 {
+        return None;
+    }
+    Some(value.round() as u32)
+}
+
+/// Walk up from a block device's sysfs path to the USB interface/device and
+/// read the negotiated link speed. Returns `None` for non-USB buses.
+fn usb_link_speed_mbps(canonical: &Path, bus: BusType) -> Option<u32> {
+    if bus != BusType::Usb {
+        return None;
+    }
+    canonical
+        .ancestors()
+        .filter_map(|dir| read_trim(dir.join("speed")))
+        .find_map(|text| parse_usb_speed_mbps(&text))
+}
+
 fn is_whole_disk_sysfs(canonical: &Path, name: &str) -> bool {
     let link = Path::new("/sys/block").join(name);
     fs::canonicalize(link)
@@ -379,6 +400,7 @@ fn device_from_sysfs(
     let read_only = read_trim(block.join("ro")).as_deref() == Some("1");
     let canonical = fs::canonicalize(&block).unwrap_or_else(|_| block.clone());
     let bus = classify_bus(&canonical, name);
+    let link_speed_mbps = usb_link_speed_mbps(&canonical, bus);
 
     let dev_dir = block.join("device");
     let vendor = read_trim(dev_dir.join("vendor"));
@@ -439,6 +461,7 @@ fn device_from_sysfs(
         size_bytes: size,
         removable,
         bus,
+        link_speed_mbps,
         is_system,
         system_reason,
         read_only,
@@ -575,6 +598,16 @@ mod tests {
 
         let virt = Path::new("/sys/devices/pci0000:00/0000:00:06.0/virtio0/block/vda");
         assert_eq!(classify_bus(virt, "vda"), BusType::Virtual);
+    }
+
+    #[test]
+    fn parses_usb_link_speed_attributes() {
+        assert_eq!(parse_usb_speed_mbps("480\n"), Some(480));
+        assert_eq!(parse_usb_speed_mbps("5000"), Some(5000));
+        assert_eq!(parse_usb_speed_mbps("1.5"), Some(2));
+        assert_eq!(parse_usb_speed_mbps("0"), None);
+        assert_eq!(parse_usb_speed_mbps("-1"), None);
+        assert_eq!(parse_usb_speed_mbps("unknown"), None);
     }
 
     #[test]

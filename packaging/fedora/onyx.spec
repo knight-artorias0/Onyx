@@ -1,7 +1,7 @@
-# Template RPM spec. Build from a source tarball named onyx-0.1.2.tar.gz:
+# Template RPM spec. Build from a source tarball named onyx-0.1.3.tar.gz:
 #   rpmbuild -ba packaging/fedora/onyx.spec
 Name:           onyx
-Version:        0.1.2
+Version:        0.1.3
 Release:        1%{?dist}
 Summary:        Minimal raw USB imaging utility with verification
 License:        MIT
@@ -50,5 +50,5 @@ install -Dm644 LICENSE %{buildroot}%{_licensedir}/%{name}/LICENSE
 %{_datadir}/icons/hicolor/scalable/apps/onyx.svg
 
 %changelog
-* Thu Dec 17 2026 ONYX Maintainers <maintainers@example.invalid> - 0.1.2-1
+* Thu Dec 17 2026 ONYX Maintainers <maintainers@example.invalid> - 0.1.3-1
 - Initial package

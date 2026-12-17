@@ -1,7 +1,7 @@
 # Maintainer: ONYX maintainers
 # Template: update source URL and checksum before publishing to the AUR or a repo.
 pkgname=onyx
-pkgver=0.1.2
+pkgver=0.1.3
 pkgrel=1
 pkgdesc="Minimal raw USB imaging utility with verification"
 arch=('x86_64' 'aarch64')

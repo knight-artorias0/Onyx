@@ -21,10 +21,10 @@ shell-scripted flashing engine. All storage access uses native OS APIs.
   Existing partitions, mounted volumes or filesystem signatures on the target
   no longer prevent flashing. This is a quick format, not a secure erase.
 - **Device selection** — automatic refresh, stable serial/WWID-based
-  identities, bus/removable/fixed classification, and explicit protection of
-  internal disks, system disks, read-only devices and active swap. A clearly
-  labelled simulation target writes to a temporary file and never touches
-  hardware.
+  identities, bus/removable/fixed classification, negotiated USB link-speed
+  reporting (`USB 2.0`, `USB 3.0`, …), and explicit protection of internal
+  disks, system disks, read-only devices and active swap. A clearly labelled
+  simulation target writes to a temporary file and never touches hardware.
 - **Raw flashing** — sequential buffered I/O with a configurable 4/8/16 MiB
   buffer, explicit handling of partial writes and `EINTR`, per-chunk device
   synchronization on Linux (so progress and speed track real USB throughput
@@ -34,7 +34,9 @@ shell-scripted flashing engine. All storage access uses native OS APIs.
   into memory.
 - **Verification** — byte-for-byte comparison and/or SHA-256 readback
   verification, with mismatch, short-read and cancellation failures reported
-  as errors rather than success.
+  as errors rather than success. Verification can be toggled for a single job
+  in the confirmation dialog (it adds a full readback pass) without changing
+  the saved default.
 - **Destructive confirmation** — revalidates the device against a fresh scan,
   requires typing the device node (or `SIMULATE`) and ticking an
   acknowledgement that includes formatting and permanent data loss.
@@ -57,11 +59,28 @@ inspection is read-only and cannot guarantee that a machine will boot from the
 result. Success means every byte was written, synchronized and verified, not
 that firmware or Secure Boot will accept the image.
 
+## Performance and slow USB drives
+
+ONYX streams data sequentially with a configurable 4/8/16 MiB buffer and, on
+Linux, synchronizes every chunk so the displayed speed, ETA and byte count
+track data the device has actually accepted instead of dirty page cache. Write
+throughput is still bounded by the target hardware: an old USB 2.0 flash drive
+on a 480 Mbps link typically sustains only about 4–15 MB/s, so a 4 GB image
+takes roughly 5–15 minutes no matter how fast the host software is. The device
+list and confirmation dialog show the negotiated USB link speed when the
+platform reports it (`USB 2.0`, `USB 3.0`, and so on); a USB 3.x drive or fast
+SSD-class device is required for dramatically faster writes.
+
+Verification adds a full readback pass, which on a slow drive can take as long
+as writing. The confirmation dialog has a **Verify the write after flashing**
+checkbox for that job; leaving it off skips readback for the fastest possible
+write (the saved default in Settings remains byte-for-byte verification).
+
 ## Platform status
 
 | Platform | Backend | Verified in this repository |
 | --- | --- | --- |
-| Linux | sysfs/proc discovery, `/dev/...` raw block devices, `umount2`/`swapoff`, `O_EXCL`+`flock`, `pkexec` helper, polkit | Built and unit-tested on Linux (108 library tests). Discovery checked against the host's internal NVMe disk. GUI launched on Wayland. A real USB run through `pkexec` completed format, write and sync, then was cancelled during readback verification. **A complete real write + verification has not yet finished end-to-end**; the helper protocol is covered by simulation and unit tests. |
+| Linux | sysfs/proc discovery, `/dev/...` raw block devices, `umount2`/`swapoff`, `O_EXCL`+`flock`, `pkexec` helper, polkit | Built and unit-tested on Linux (110 library tests). Discovery checked against the host's internal NVMe disk. GUI launched on Wayland. A real USB run through `pkexec` completed format, write and sync, then was cancelled during readback verification. **A complete real write + verification has not yet finished end-to-end**; the helper protocol is covered by simulation and unit tests. |
 | Windows | SetupAPI + storage IOCTLs, `\\.\PhysicalDriveN`, unbuffered/write-through I/O, volume lock/dismount, UAC `runas` helper | Source implemented and `cargo check --target x86_64-pc-windows-msvc` passes. **Not built or run on Windows; runtime behaviour is unverified.** |
 | macOS | Disk Arbitration metadata, `/dev/diskN` discovery, `/dev/rdiskN` raw access, `unmount(2)`, Authorization Services helper | Source implemented and `cargo check --target x86_64-apple-darwin` passes. **Not built or run on macOS; runtime behaviour is unverified.** The legacy Authorization Services launch API is deprecated and may need a signed `SMJobBless` helper in production. |
 | Other OS | Explicit unsupported fallback | Not supported. |

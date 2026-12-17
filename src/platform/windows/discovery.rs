@@ -493,6 +493,7 @@ pub fn discover() -> Result<Discovery, PlatformError> {
             size_bytes: info.size,
             removable: info.removable,
             bus: info.bus,
+            link_speed_mbps: None,
             is_system,
             system_reason,
             read_only: info.read_only,

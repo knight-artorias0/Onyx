@@ -2,14 +2,14 @@
 <!-- WiX Toolset v3 template. Replace the two GUID placeholders with fresh
      GUIDs (for example from uuidgen) before building:
        candle packaging\windows\onyx.wxs -out dist\onyx.wixobj
-       light dist\onyx.wixobj -out dist\ONYX-0.1.2-x64.msi
+       light dist\onyx.wixobj -out dist\ONYX-0.1.3-x64.msi
      Build on Windows after `cargo build --release --target x86_64-pc-windows-msvc`.
 -->
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
   <Product Id="*"
            Name="ONYX"
            Language="1033"
-           Version="0.1.2.0"
+           Version="0.1.3.0"
            Manufacturer="ONYX contributors"
            UpgradeCode="PUT-PRODUCT-UPGRADE-GUID-HERE">
     <Package InstallerVersion="500"

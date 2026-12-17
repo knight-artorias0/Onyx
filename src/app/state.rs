@@ -6,6 +6,7 @@ use crate::engine::flash::FlashReport;
 use crate::engine::image::ImageInfo;
 use crate::engine::progress::Progress;
 use crate::engine::runner::JobMonitor;
+use crate::engine::verify::VerifyMode;
 use crate::platform::{Device, Discovery, PlatformKind};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -207,6 +208,9 @@ impl JobUi {
 
 pub struct ConfirmState {
     pub device: Device,
+    /// Verification mode for this job, initialised from Settings and
+    /// adjustable in the confirmation dialog.
+    pub verify: VerifyMode,
     pub typed: String,
     pub acknowledged: bool,
     pub error: Option<String>,

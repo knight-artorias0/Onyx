@@ -14,6 +14,7 @@ pub mod theme;
 pub mod widgets;
 
 use crate::app::{OnyxApp, state::*};
+use crate::engine::verify::VerifyMode;
 use crate::platform::PlatformKind;
 use crate::ui::theme::*;
 use crate::ui::widgets::*;
@@ -287,7 +288,7 @@ fn draw_confirm_modal(app: &mut OnyxApp, ctx: &egui::Context) {
                             &format_bytes_label(confirm.device.size_bytes),
                             ChipStyle::Solid,
                         );
-                        chip(ui, confirm.device.bus.label(), ChipStyle::Outline);
+                        chip(ui, &confirm.device.bus_link_label(), ChipStyle::Outline);
                         chip(
                             ui,
                             confirm.device.media_kind().label(),
@@ -305,6 +306,24 @@ fn draw_confirm_modal(app: &mut OnyxApp, ctx: &egui::Context) {
                             .font(font_mono(12.0))
                             .color(ASH),
                     );
+                    if confirm.device.slow_usb() {
+                        ui.add_space(6.0);
+                        let label = confirm
+                            .device
+                            .link_label()
+                            .unwrap_or_else(|| "USB 2.0".to_string());
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(format!(
+                                    "{label} link — write speed is limited by the drive \
+                                     itself; multi-gigabyte images can take several minutes."
+                                ))
+                                .font(font(12.5))
+                                .color(ASH),
+                            )
+                            .wrap(),
+                        );
+                    }
                     if let Some(image) = app.state.image.selected.as_ref() {
                         ui.add_space(6.0);
                         ui.label(
@@ -355,6 +374,50 @@ fn draw_confirm_modal(app: &mut OnyxApp, ctx: &egui::Context) {
                         }
                     }
                 });
+
+            ui.add_space(4.0);
+            let fallback_verify = if app.state.settings.verify_mode == VerifyMode::None {
+                VerifyMode::ByteForByte
+            } else {
+                app.state.settings.verify_mode
+            };
+            let mut verify_on = confirm.verify != VerifyMode::None;
+            if ui
+                .checkbox(
+                    &mut verify_on,
+                    RichText::new("Verify the write after flashing")
+                        .font(font(13.5))
+                        .color(WHITE),
+                )
+                .changed()
+            {
+                confirm.verify = if verify_on {
+                    fallback_verify
+                } else {
+                    VerifyMode::None
+                };
+            }
+            ui.add(
+                egui::Label::new(
+                    RichText::new(match confirm.verify {
+                        VerifyMode::None => {
+                            "Fastest: write and synchronize only. Skips the full readback \
+                             pass, so a write error may go unnoticed."
+                        }
+                        VerifyMode::Checksum => {
+                            "Read the target back and compare SHA-256 checksums. Adds one \
+                             full readback pass, which can take minutes on USB 2.0 drives."
+                        }
+                        VerifyMode::ByteForByte => {
+                            "Recommended: read every byte back and compare it with the source. \
+                             Adds one full readback pass, which can take minutes on USB 2.0 drives."
+                        }
+                    })
+                    .font(font(12.5))
+                    .color(ASH),
+                )
+                .wrap(),
+            );
 
             ui.add_space(6.0);
             ui.horizontal(|ui| {
@@ -439,7 +502,7 @@ fn draw_confirm_modal(app: &mut OnyxApp, ctx: &egui::Context) {
     }
 
     if start {
-        match app.start_flash(confirm.device.clone()) {
+        match app.start_flash_with_verify(confirm.device.clone(), Some(confirm.verify)) {
             Ok(()) => {
                 // `start_flash` already cleared the pending confirmation and
                 // moved to the flashing screen.

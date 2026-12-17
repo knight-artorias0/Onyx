@@ -97,7 +97,7 @@ cargo install nfpm   # or install nfpm from your distribution
 cargo build --release --locked
 mkdir -p dist
 nfpm package --config packaging/debian/nfpm.yaml --packager deb --target dist/
-sudo apt install ./dist/onyx_0.1.2_amd64.deb
+sudo apt install ./dist/onyx_0.1.3_amd64.deb
 ```
 
 Edit `arch` (`amd64`, `arm64`, …) and `version`/`release` in
@@ -128,7 +128,7 @@ lightweight path.
 Create a source tarball, then build with the included spec template:
 
 ```sh
-tar --exclude=./target --exclude=./.git -czf onyx-0.1.2.tar.gz .
+tar --exclude=./target --exclude=./.git -czf onyx-0.1.3.tar.gz .
 rpmbuild --define "_topdir $PWD/rpmbuild" \
   --define "_sourcedir $PWD" \
   -ba packaging/fedora/onyx.spec
@@ -149,8 +149,8 @@ crate packaging guidelines rather than a network-dependent `cargo build`.
 ```sh
 # Install or download appimagetool first.
 packaging/appimage/build-appimage.sh
-chmod +x dist/ONYX-0.1.2-x86_64.AppImage
-./dist/ONYX-0.1.2-x86_64.AppImage
+chmod +x dist/ONYX-0.1.3-x86_64.AppImage
+./dist/ONYX-0.1.3-x86_64.AppImage
 ```
 
 On systems without FUSE, run the AppImage with
@@ -179,7 +179,7 @@ and build on Windows:
 
 ```powershell
 candle packaging\windows\onyx.wxs -out dist\onyx.wixobj
-light dist\onyx.wixobj -out dist\ONYX-0.1.2-x64.msi
+light dist\onyx.wixobj -out dist\ONYX-0.1.3-x64.msi
 ```
 
 An NSIS installer can be used instead if WiX is not available. The helper is
@@ -192,8 +192,8 @@ Code signing (recommended to avoid SmartScreen warnings):
 signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /a `
   target\x86_64-pc-windows-msvc\release\onyx.exe
 signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /a `
-  dist\ONYX-0.1.2-x64.msi
-signtool verify /pa /v dist\ONYX-0.1.2-x64.msi
+  dist\ONYX-0.1.3-x64.msi
+signtool verify /pa /v dist\ONYX-0.1.3-x64.msi
 ```
 
 The Windows backend has only passed `cargo check --target
@@ -218,18 +218,18 @@ packaging/macos/build-dmg.sh
 ```
 
 `build-dmg.sh` uses `packaging/macos/Info.plist` to assemble `ONYX.app` and
-`hdiutil` to produce `dist/ONYX-0.1.2.dmg`. Sign and notarize before
+`hdiutil` to produce `dist/ONYX-0.1.3.dmg`. Sign and notarize before
 distribution:
 
 ```sh
 export CODESIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)"
 packaging/macos/build-dmg.sh
 
-xcrun notarytool submit dist/ONYX-0.1.2.dmg \
+xcrun notarytool submit dist/ONYX-0.1.3.dmg \
   --keychain-profile "onyx-notary" --wait
-xcrun stapler staple dist/ONYX-0.1.2.dmg
+xcrun stapler staple dist/ONYX-0.1.3.dmg
 spctl --assess --type open --context context:primary-signature --verbose=2 \
-  dist/ONYX-0.1.2.dmg
+  dist/ONYX-0.1.3.dmg
 ```
 
 Notes and caveats:
